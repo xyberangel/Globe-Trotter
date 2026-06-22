@@ -1,0 +1,818 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Globe Loader</title>
+<style>
+  html, body {
+    margin: 0;
+    height: 100%;
+  }
+  body {
+    background: #ffffff;
+    color: #1a1816;
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 28px 0;
+    box-sizing: border-box;
+    overflow-y: auto;
+  }
+  #card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 18px;
+  }
+  #heading {
+    width: 360px;
+    box-sizing: border-box;
+    text-align: center;
+    padding: 8px 12px;
+    border: none;
+    border-bottom: 1px solid rgba(26, 24, 22, 0.18);
+    background: transparent;
+    color: #1a1816;
+    font: 600 18px/1.2 ui-sans-serif, system-ui, -apple-system, sans-serif;
+    letter-spacing: 0.06em;
+    outline: none;
+    transition: border-color 0.15s;
+  }
+  #heading:focus {
+    border-bottom-color: rgba(26, 24, 22, 0.5);
+  }
+  #heading::placeholder {
+    color: rgba(26, 24, 22, 0.3);
+    font-weight: 500;
+  }
+  #status {
+    width: 360px;
+    text-align: center;
+    font: 500 11px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    letter-spacing: 0.04em;
+    color: rgba(26, 24, 22, 0.55);
+    text-transform: uppercase;
+    min-height: 14px;
+  }
+  #status b { color: #D71A21; font-weight: 600; }
+  #stage {
+    width: 1200px;
+    height: 680px;
+    position: relative;
+  }
+  #stage canvas {
+    position: absolute;
+    inset: 0;
+    width: 1200px;
+    height: 680px;
+  }
+  #export, .btn {
+    appearance: none;
+    border: 1px solid rgba(26, 24, 22, 0.45);
+    background: transparent;
+    color: #1a1816;
+    font: 12px/1 ui-sans-serif, system-ui, -apple-system, sans-serif;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    padding: 10px 18px;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s, opacity 0.15s;
+  }
+  #export { min-width: 150px; }
+  #export:hover:not(:disabled), .btn:hover:not(:disabled) {
+    background: #1a1816;
+    color: #ffffff;
+  }
+  #export:disabled {
+    cursor: default;
+    opacity: 0.55;
+  }
+  .controls {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+  }
+  .btn.toggle[aria-pressed="true"] {
+    background: #1a1816;
+    color: #ffffff;
+  }
+  .filters {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    justify-content: center;
+    max-width: 420px;
+  }
+  .chip {
+    appearance: none;
+    border: 1px solid rgba(26, 24, 22, 0.3);
+    background: transparent;
+    color: rgba(26, 24, 22, 0.7);
+    font: 600 11px/1 ui-sans-serif, system-ui, -apple-system, sans-serif;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    padding: 8px 13px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s, border-color 0.15s;
+  }
+  .chip:hover { border-color: rgba(26, 24, 22, 0.55); }
+  .chip[aria-pressed="true"] {
+    background: #D71A21;
+    border-color: #D71A21;
+    color: #ffffff;
+  }
+</style>
+</head>
+<body>
+  <div id="card">
+    <input id="heading" type="text" spellcheck="false" placeholder="Heading…" value="Emirates · Live Network">
+    <div id="status">Connecting…</div>
+    <div class="filters" id="filters">
+      <button class="chip" type="button" data-type="ALL" aria-pressed="true">All</button>
+      <button class="chip" type="button" data-type="A388" aria-pressed="false">A380</button>
+      <button class="chip" type="button" data-type="B77W" aria-pressed="false">777-300ER</button>
+      <button class="chip" type="button" data-type="B77L" aria-pressed="false">777-200LR</button>
+      <button class="chip" type="button" data-type="A359" aria-pressed="false">A350</button>
+    </div>
+    <div class="controls">
+      <button id="refresh" class="btn" type="button">Refresh</button>
+      <button id="toggleList" class="btn toggle" type="button" aria-pressed="true">Show List</button>
+      <button id="export">Export GIF</button>
+    </div>
+    <div id="stage">
+      <canvas id="whirl" width="2400" height="1360"></canvas>
+      <canvas id="globe" width="2400" height="1360"></canvas>
+    </div>
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/topojson/3.0.2/topojson.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gif.js/0.2.0/gif.js"></script>
+  <script>
+  (function () {
+    const DPR = 2;
+    const W = 1200, H = 680;            // logical stage size (≈ standard web page)
+    const cx = 400, cy = H / 2;         // globe center, kept left of center
+    const R = 265;                      // globe radius (530px diameter)
+    const PERIOD = 30;                  // seconds for one full loop (spin + whirl)
+
+    const INK = '#1a1816';
+    const PAPER = '#ffffff';
+    const FAINT = 'rgba(26,24,22,0.18)';
+    const WATER = 'rgba(26,24,22,0.045)';
+    const HALF_PI = Math.PI / 2;
+
+    // ---- Globe canvas ----
+    const globeCanvas = document.getElementById('globe');
+    const g = globeCanvas.getContext('2d');
+    g.scale(DPR, DPR);
+
+    const projection = d3.geoOrthographic()
+      .scale(R)
+      .translate([cx, cy])
+      .clipAngle(90);
+
+    const path = d3.geoPath(projection, g);
+    const graticule = d3.geoGraticule10();
+    const sphere = { type: 'Sphere' };
+    let land = null, borders = null;
+
+    // ---- Whirl canvas ----
+    const whirlCanvas = document.getElementById('whirl');
+    const w = whirlCanvas.getContext('2d');
+    w.scale(DPR, DPR);
+
+    const TILT = -0.42;
+    const cosT = Math.cos(TILT), sinT = Math.sin(TILT);
+    const particles = [];
+    const NUM = 28;
+    for (let i = 0; i < NUM; i++) {
+      particles.push({
+        a: (i / NUM) * Math.PI * 2,
+        ring: R + 16 + Math.random() * 18,
+        cyc: Math.random() < 0.5 ? 2 : 3,    // whole orbits per loop -> seamless
+        size: 0.6 + Math.random() * 1.1
+      });
+    }
+
+    // phase is in turns (0..1) over one PERIOD
+    function drawWhirl(phase) {
+      w.clearRect(0, 0, W, H);
+      for (const p of particles) {
+        const ang = p.a + phase * 2 * Math.PI * p.cyc;
+        const x0 = Math.cos(ang) * p.ring;
+        const y0 = Math.sin(ang) * p.ring;
+        const z = y0 * sinT;
+        const x = x0, y = y0 * cosT;
+        const front = z > 0;
+        const depth = (z / p.ring + 1) / 2;
+        const px = cx + x, py = cy + y;
+        const dirx = -Math.sin(ang), diry = Math.cos(ang) * cosT;
+        const len = 11 + depth * 11;
+        w.beginPath();
+        w.moveTo(px, py);
+        w.lineTo(px - dirx * len, py - diry * len);
+        w.lineWidth = p.size * (0.5 + depth);
+        w.strokeStyle = `rgba(26,24,22,${(front ? 0.5 : 0.12) * (0.35 + depth)})`;
+        w.lineCap = 'round';
+        w.stroke();
+      }
+    }
+
+    function drawGlobe(rot) {
+      projection.rotate([rot, -12, 0]);
+      g.clearRect(0, 0, W, H);
+
+      g.beginPath(); path(sphere);
+      g.fillStyle = WATER; g.fill();
+
+      g.beginPath(); path(graticule);
+      g.lineWidth = 0.4; g.strokeStyle = FAINT; g.stroke();
+
+      if (land) {
+        g.beginPath(); path(land);
+        g.fillStyle = '#D9C589'; g.fill();
+      }
+      if (borders) {
+        g.beginPath(); path(borders);
+        g.lineWidth = 0.4; g.strokeStyle = PAPER; g.stroke();
+      }
+
+      g.beginPath(); path(sphere);
+      g.lineWidth = 1; g.strokeStyle = INK; g.stroke();
+    }
+
+    // ---- Live Emirates flights (from OpenSky) ----
+    // flights: { callsign, lon, lat, track, type }
+    let flights = [];
+
+    // Type filter. 'ALL' or one of the EK fleet ICAO type codes.
+    const TYPE_LABEL = { A388: 'A380', B77W: '777-300ER', B77L: '777-200LR', A359: 'A350' };
+    let selectedType = 'ALL';
+    function activeFlights() {
+      return selectedType === 'ALL' ? flights : flights.filter(f => f.type === selectedType);
+    }
+
+    // Route (origin → destination) lookups via hexdb. Cached by
+    // callsign + aircraft (hex) so a sector that's already been resolved is
+    // never fetched again — within the session AND across reloads (resolved
+    // sectors and airports are persisted to localStorage). Cache value:
+    //   { from, to } = resolved sector · null = no route on file · undefined = in-flight
+    const ROUTE_LS = 'ekRouteCache', AIRPORT_LS = 'ekAirportCache';
+    function loadCache(key) {
+      try { const raw = localStorage.getItem(key); if (raw) return new Map(JSON.parse(raw)); } catch (e) {}
+      return new Map();
+    }
+    function saveCache(key, map) {
+      try {
+        // persist only fully-resolved entries (skip pending/not-found)
+        const entries = [...map].filter(([, v]) => v && typeof v === 'object');
+        localStorage.setItem(key, JSON.stringify(entries));
+      } catch (e) {}
+    }
+    const routeCache = loadCache(ROUTE_LS);
+    const airportCache = loadCache(AIRPORT_LS);
+    const routeKey = f => f.callsign + '|' + (f.hex || '');
+
+    async function lookupAirport(icao) {
+      if (airportCache.has(icao)) return airportCache.get(icao);
+      let v = { iata: icao, city: '' };
+      try {
+        const r = await fetch('https://hexdb.io/api/v1/airport/icao/' + icao);
+        if (r.ok) {
+          const j = await r.json();
+          v = { iata: j.iata || icao, city: j.region_name || '' };
+        }
+      } catch (e) {}
+      airportCache.set(icao, v);
+      saveCache(AIRPORT_LS, airportCache);
+      return v;
+    }
+
+    async function resolveRoute(f) {
+      const key = routeKey(f);
+      if (routeCache.has(key)) return;                // already resolved or pending
+      routeCache.set(key, undefined);                 // mark in-flight
+      try {
+        const r = await fetch('https://hexdb.io/api/v1/route/icao/' + f.callsign);
+        if (!r.ok) throw new Error('no route');
+        const j = await r.json();
+        const legs = (j.route || '').split('-').filter(Boolean);
+        if (legs.length < 2) { routeCache.set(key, null); return; }
+        const [from, to] = await Promise.all([
+          lookupAirport(legs[0]), lookupAirport(legs[legs.length - 1])
+        ]);
+        routeCache.set(key, { from, to });
+        saveCache(ROUTE_LS, routeCache);
+        render(lastRot);                              // repaint as routes arrive
+      } catch (e) {
+        routeCache.set(key, null);
+      }
+    }
+
+    // Resolve routes for the current flight set with a small concurrency cap.
+    // Anything already in the cache (this session or a prior one) is skipped.
+    async function resolveRoutes(list) {
+      const pending = list.filter(f => !routeCache.has(routeKey(f)));
+      const LIMIT = 6;
+      for (let i = 0; i < pending.length; i += LIMIT) {
+        await Promise.all(pending.slice(i, i + LIMIT).map(resolveRoute));
+      }
+    }
+
+    function routeText(f) {
+      const r = routeCache.get(routeKey(f));
+      if (!r) return '';
+      return r.from.iata + ' → ' + r.to.iata;
+    }
+
+    // Icon colour by direction relative to the Dubai hub:
+    //   grey  = sector not yet identified
+    //   blue  = inbound to DXB (arriving)
+    //   red   = outbound from DXB / not touching DXB
+    function planeRGB(f) {
+      const r = routeCache.get(routeKey(f));
+      if (!r || typeof r !== 'object') return '155,155,155';
+      if (r.to.iata === 'DXB') return '42,111,219';
+      return '215,26,33';
+    }
+    function planeColor(f) {
+      return 'rgb(' + planeRGB(f) + ')';
+    }
+
+    const headingEl = document.getElementById('heading');
+    function drawHeading() {
+      const h = headingEl.value.trim();
+      if (!h) return;
+      g.save();
+      g.font = '600 20px ui-sans-serif, system-ui, -apple-system, sans-serif';
+      g.textAlign = 'left';
+      g.textBaseline = 'middle';
+      if ('letterSpacing' in g) g.letterSpacing = '2px';
+      g.fillStyle = '#8a8a8a';
+      g.fillText(h, 24, 30);          // top-left, clear of the circular sector ring
+      g.restore();
+    }
+
+    // ---- Emirates hub + live aircraft ----
+    const DUBAI = [55.2708, 25.2048];
+
+    // Destination point a short distance ahead along a true-track bearing,
+    // used to derive each aircraft's on-screen heading after projection.
+    function destPoint(lon, lat, bearingDeg, distKm) {
+      const Re = 6371, d = distKm / Re, brng = bearingDeg * Math.PI / 180;
+      const f1 = lat * Math.PI / 180, l1 = lon * Math.PI / 180;
+      const f2 = Math.asin(Math.sin(f1) * Math.cos(d) + Math.cos(f1) * Math.sin(d) * Math.cos(brng));
+      const l2 = l1 + Math.atan2(Math.sin(brng) * Math.sin(d) * Math.cos(f1),
+                                 Math.cos(d) - Math.sin(f1) * Math.sin(f2));
+      return [l2 * 180 / Math.PI, f2 * 180 / Math.PI];
+    }
+
+    function drawPlane(x, y, angle, color) {
+      g.save();
+      g.translate(x, y);
+      g.rotate(angle);
+      g.scale(0.95, 0.95);
+      g.fillStyle = color || '#D71A21';
+      // Boeing 777 top view, nose pointing +x.
+      g.beginPath();
+      g.moveTo(11, 0);
+      g.lineTo(7.5, 0.7);
+      g.lineTo(-9, 0.95);
+      g.lineTo(-11, 0.7);
+      g.lineTo(-11, -0.7);
+      g.lineTo(-9, -0.95);
+      g.lineTo(7.5, -0.7);
+      g.closePath();
+      g.fill();
+      g.beginPath();
+      g.moveTo(3.5, 0.6);
+      g.lineTo(-4.5, 8.2);
+      g.lineTo(-6.2, 8.2);
+      g.lineTo(-1.5, 0.8);
+      g.closePath();
+      g.fill();
+      g.beginPath();
+      g.moveTo(3.5, -0.6);
+      g.lineTo(-4.5, -8.2);
+      g.lineTo(-6.2, -8.2);
+      g.lineTo(-1.5, -0.8);
+      g.closePath();
+      g.fill();
+      g.beginPath();
+      g.moveTo(-8.2, 0.6);
+      g.lineTo(-11.2, 3.8);
+      g.lineTo(-12.2, 3.8);
+      g.lineTo(-10, 0.7);
+      g.closePath();
+      g.fill();
+      g.beginPath();
+      g.moveTo(-8.2, -0.6);
+      g.lineTo(-11.2, -3.8);
+      g.lineTo(-12.2, -3.8);
+      g.lineTo(-10, -0.7);
+      g.closePath();
+      g.fill();
+      g.fillRect(-2.8, 3.1, 2.6, 1.5);
+      g.fillRect(-2.8, -4.6, 2.6, 1.5);
+      g.restore();
+    }
+
+    function drawFlights(rot) {
+      const center = [-rot, 12];
+      g.save();
+      g.lineCap = 'round';
+
+      const shown = activeFlights();
+      for (const f of shown) {
+        if (d3.geoDistance([f.lon, f.lat], center) >= HALF_PI) continue;  // far side
+        const p = projection([f.lon, f.lat]);
+        if (!p) continue;
+
+        // faint great-circle link back to the Dubai hub (network spider)
+        if (d3.geoDistance(DUBAI, center) < HALF_PI) {
+          const interp = d3.geoInterpolate(DUBAI, [f.lon, f.lat]);
+          const N = 60, lift = R * 0.22;
+          g.beginPath();
+          let pen = false;
+          for (let i = 0; i <= N; i++) {
+            const t = i / N;
+            const pt = interp(t);
+            if (d3.geoDistance(pt, center) >= HALF_PI) { pen = false; continue; }
+            const q = projection(pt);
+            if (!q) { pen = false; continue; }
+            let [px, py] = q;
+            const dx = px - cx, dy = py - cy, dd = Math.hypot(dx, dy) || 1;
+            const a = Math.sin(Math.PI * t) * lift;
+            px += dx / dd * a; py += dy / dd * a;
+            if (!pen) { g.moveTo(px, py); pen = true; } else { g.lineTo(px, py); }
+          }
+          g.lineWidth = 0.8;
+          g.strokeStyle = 'rgba(215,26,33,0.22)';
+          g.setLineDash([3, 4]);
+          g.stroke();
+          g.setLineDash([]);
+        }
+
+        // on-screen heading from the true track
+        let ang = 0;
+        if (f.track != null) {
+          const ahead = destPoint(f.lon, f.lat, f.track, 60);
+          if (d3.geoDistance(ahead, center) < HALF_PI) {
+            const pa = projection(ahead);
+            if (pa) ang = Math.atan2(pa[1] - p[1], pa[0] - p[0]);
+          }
+        }
+        // colour by direction: blue inbound to DXB, red outbound, grey unresolved
+        drawPlane(p[0], p[1], ang, planeColor(f));
+      }
+
+      // Dubai origin / hub marker
+      if (d3.geoDistance(DUBAI, center) < HALF_PI) {
+        const p = projection(DUBAI);
+        if (p) {
+          g.setLineDash([]);
+          g.beginPath(); g.arc(p[0], p[1], 4, 0, 2 * Math.PI);
+          g.fillStyle = PAPER; g.fill();
+          g.beginPath(); g.arc(p[0], p[1], 2.4, 0, 2 * Math.PI);
+          g.fillStyle = '#D71A21'; g.fill();
+          g.font = '600 9px ui-sans-serif, system-ui, -apple-system, sans-serif';
+          g.textAlign = 'left'; g.textBaseline = 'middle';
+          if ('letterSpacing' in g) g.letterSpacing = '1px';
+          g.fillStyle = 'rgba(26,24,22,0.7)';
+          g.fillText('DXB', p[0] + 7, p[1]);
+        }
+      }
+      g.restore();
+    }
+
+    function render(rot) {
+      drawGlobe(rot);
+      drawFlights(rot);
+      drawSectorCallouts(rot);
+      drawFlightList(rot);
+      drawHeading();
+    }
+
+    // Sector (from → to) callouts arranged radially: each aircraft gets a
+    // light-grey leader line out to a label that sits ON a ring 30px beyond the
+    // globe's perimeter. Anchors stay on the ring (so the layout reads as a
+    // circle) but are separated vertically within each half so labels can
+    // never overlap; the densest cases are thinned to the most central flights.
+    function drawSectorCallouts(rot) {
+      const center = [-rot, 12];
+      const shown = activeFlights();
+      const RING = R + 30;
+      let items = [];
+      for (const f of shown) {
+        const dist = d3.geoDistance([f.lon, f.lat], center);
+        if (dist >= HALF_PI) continue;
+        const rt = routeText(f);
+        if (!rt) continue;
+        const p = projection([f.lon, f.lat]);
+        if (!p) continue;
+        const alpha = Math.max(0, Math.min(1, (HALF_PI - dist) / 0.30));
+        if (alpha <= 0.02) continue;
+        const th = Math.atan2(p[1] - cy, p[0] - cx);
+        items.push({ px: p[0], py: p[1], rt, alpha, right: Math.cos(th) >= 0, ay: cy + Math.sin(th) * RING });
+      }
+      if (!items.length) return;
+
+      const MIN_GAP = 15;
+      const top = cy - RING + 4, bottom = cy + RING - 4;
+      const cap = Math.floor((bottom - top) / MIN_GAP);   // labels a half can hold
+
+      g.save();
+      g.textBaseline = 'middle';
+      g.setLineDash([]);
+
+      for (const side of [true, false]) {
+        let col = items.filter(i => i.right === side).sort((a, b) => a.ay - b.ay);
+        if (col.length > cap) {                           // thin densest side by alpha
+          col.slice().sort((a, b) => a.alpha - b.alpha)
+            .slice(0, col.length - cap).forEach(i => i.skip = true);
+          col = col.filter(i => !i.skip);
+        }
+        // push apart and keep the whole stack inside the ring's vertical extent
+        for (let i = 1; i < col.length; i++)
+          if (col[i].ay - col[i - 1].ay < MIN_GAP) col[i].ay = col[i - 1].ay + MIN_GAP;
+        const over = col.length && col[col.length - 1].ay > bottom ? col[col.length - 1].ay - bottom : 0;
+        if (over) {
+          for (const it of col) it.ay -= over;
+          for (let i = col.length - 2; i >= 0; i--)
+            if (col[i + 1].ay - col[i].ay < MIN_GAP) col[i].ay = col[i + 1].ay - MIN_GAP;
+        }
+        if (col.length && col[0].ay < top) {
+          const sh = top - col[0].ay;
+          for (const it of col) it.ay += sh;
+        }
+        // draw — anchor kept on the ring at the (possibly adjusted) y
+        for (const it of col) {
+          const off = Math.sqrt(Math.max(0, RING * RING - (it.ay - cy) * (it.ay - cy)));
+          const ax = cx + (side ? off : -off);
+          g.beginPath();
+          g.moveTo(it.px, it.py);
+          g.lineTo(ax, it.ay);
+          g.lineWidth = 0.75;
+          g.strokeStyle = `rgba(26,24,22,${0.13 * it.alpha})`;
+          g.stroke();
+          g.beginPath(); g.arc(ax, it.ay, 1.1, 0, 2 * Math.PI);
+          g.fillStyle = `rgba(26,24,22,${0.3 * it.alpha})`; g.fill();
+          g.font = '600 9px ui-sans-serif, system-ui, -apple-system, sans-serif';
+          if ('letterSpacing' in g) g.letterSpacing = '0.5px';
+          g.textAlign = side ? 'left' : 'right';
+          g.fillStyle = `rgba(26,24,22,${0.9 * it.alpha})`;
+          g.fillText(it.rt, ax + (side ? 5 : -5), it.ay);
+        }
+      }
+      if ('letterSpacing' in g) g.letterSpacing = '0px';
+      g.restore();
+    }
+
+    // Right-hand list: visible Emirates flights with callsign, aircraft type
+    // and sector. A line whose sector is still unresolved is shown in grey.
+    function drawFlightList(rot) {
+      if (!showList) return;
+      const center = [-rot, 12];
+      const visible = activeFlights()
+        .map(f => ({ f, dist: d3.geoDistance([f.lon, f.lat], center) }))
+        .filter(o => o.dist < HALF_PI)
+        .sort((a, b) => a.f.callsign.localeCompare(b.f.callsign));
+      if (!visible.length) return;
+
+      const x = 850, lineH = 22;
+      let y = 120;
+      g.save();
+      g.textAlign = 'left';
+      g.textBaseline = 'middle';
+      const maxRows = Math.floor((H - 20 - y) / lineH);
+      visible.slice(0, maxRows).forEach(o => {
+        const alpha = Math.max(0, Math.min(1, (HALF_PI - o.dist) / 0.28));
+        if (alpha <= 0.01) return;
+        const rt = routeText(o.f);
+        const resolved = rt !== '';
+        const rgb = planeRGB(o.f);
+        // callsign — coloured by direction (blue inbound / red outbound / grey unresolved)
+        g.font = '600 13px ui-sans-serif, system-ui, -apple-system, sans-serif';
+        if ('letterSpacing' in g) g.letterSpacing = '0.5px';
+        g.fillStyle = `rgba(${rgb},${alpha})`;
+        g.fillText(o.f.callsign, x, y);
+        // type + sector
+        g.font = '500 12px ui-sans-serif, system-ui, -apple-system, sans-serif';
+        if ('letterSpacing' in g) g.letterSpacing = '0.3px';
+        const sub = TYPE_LABEL[o.f.type] + (rt ? '   ' + rt : '   —');
+        g.fillStyle = resolved ? `rgba(26,24,22,${0.6 * alpha})` : `rgba(155,155,155,${0.75 * alpha})`;
+        g.fillText(sub, x + 72, y);
+        y += lineH;
+      });
+      if ('letterSpacing' in g) g.letterSpacing = '0px';
+      if (visible.length > maxRows) {
+        g.font = '500 12px ui-sans-serif, system-ui, -apple-system, sans-serif';
+        g.fillStyle = 'rgba(26,24,22,0.4)';
+        g.fillText('+' + (visible.length - maxRows) + ' more', x, y);
+      }
+      g.restore();
+    }
+
+    let start = null, lastRot = 0, rafId = null;
+    function frame(ts) {
+      if (start === null) start = ts;
+      const u = (((ts - start) / 1000) % PERIOD) / PERIOD;  // 0..1 loop phase
+      lastRot = u * 360;
+      drawWhirl(u);
+      render(lastRot);
+      rafId = requestAnimationFrame(frame);
+    }
+
+    // ---- Live data: OpenSky Network, filtered to Emirates (ICAO callsign UAE) ----
+    // Note: FlightRadar24's own API requires a paid token and blocks browser
+    // (CORS) requests, so we use OpenSky's open live-states endpoint instead.
+    const statusEl = document.getElementById('status');
+    const refreshBtn = document.getElementById('refresh');
+    let fetching = false;
+
+    function setStatus(html) { statusEl.innerHTML = html; }
+
+    // Live positions come from the ADS-B aggregator adsb.lol. Its endpoints
+    // don't send CORS headers and FlightRadar24's own API needs a paid token,
+    // so we read through Jina's reader (r.jina.ai), which fetches server-side
+    // and returns the JSON with CORS enabled. Emirates' fleet is almost
+    // entirely these four ICAO types, so querying each globally and keeping the
+    // UAE (Emirates) callsigns yields the whole airline in a handful of calls.
+    const EK_TYPES = ['A388', 'B77W', 'B77L', 'A359'];
+
+    async function fetchType(type) {
+      const target = 'https://api.adsb.lol/v2/type/' + type;
+      const r = await fetch('https://r.jina.ai/' + target, {
+        headers: { 'Accept': 'application/json', 'X-Return-Format': 'text' }
+      });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const wrapper = await r.json();          // { data: { text: "<raw json>" } }
+      const body = wrapper && wrapper.data && wrapper.data.text;
+      const j = JSON.parse(body);
+      return j.ac || [];
+    }
+
+    async function loadFlights() {
+      if (fetching) return;
+      fetching = true;
+      refreshBtn.disabled = true;
+      setStatus('Fetching live positions…');
+      try {
+        const lists = await Promise.allSettled(EK_TYPES.map(fetchType));
+        if (!lists.some(l => l.status === 'fulfilled')) throw new Error('no feed');
+        const byHex = new Map();
+        lists.forEach((l, idx) => {
+          if (l.status !== 'fulfilled') return;
+          const type = EK_TYPES[idx];
+          for (const a of l.value) {
+            const cs = (a.flight || '').trim();
+            if (!cs.startsWith('UAE')) continue;          // Emirates ICAO callsign
+            if (a.lat == null || a.lon == null) continue;
+            if (a.alt_baro === 'ground') continue;        // skip on-ground
+            byHex.set(a.hex || cs, {
+              callsign: cs, lon: a.lon, lat: a.lat, type, hex: a.hex || '',
+              track: (a.track != null ? a.track : a.true_heading)
+            });
+          }
+        });
+        flights = [...byHex.values()];
+        updateStatus();
+        render(lastRot);
+        resolveRoutes(flights);                           // fetch from/to in background
+      } catch (e) {
+        setStatus('Live feed unavailable · retrying…');
+      } finally {
+        fetching = false;
+        refreshBtn.disabled = false;
+      }
+    }
+
+    // Status line reflects the active type filter and current count.
+    function updateStatus() {
+      const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const n = activeFlights().length;
+      const what = selectedType === 'ALL' ? 'Emirates' : 'Emirates ' + TYPE_LABEL[selectedType];
+      if (n) setStatus(`<b>${n}</b> ${what} airborne · ${time}`);
+      else setStatus(`No ${what} flights reported · ${time}`);
+    }
+
+    refreshBtn.addEventListener('click', loadFlights);
+
+    let showList = true;
+    const toggleBtn = document.getElementById('toggleList');
+    toggleBtn.addEventListener('click', () => {
+      showList = !showList;
+      toggleBtn.setAttribute('aria-pressed', String(showList));
+      toggleBtn.textContent = showList ? 'Show List' : 'List Hidden';
+      render(lastRot);
+    });
+
+    // Aircraft-type filter chips
+    const chips = [...document.querySelectorAll('#filters .chip')];
+    chips.forEach(chip => {
+      chip.addEventListener('click', () => {
+        selectedType = chip.dataset.type;
+        chips.forEach(c => c.setAttribute('aria-pressed', String(c === chip)));
+        updateStatus();
+        render(lastRot);
+      });
+    });
+
+    headingEl.addEventListener('input', () => render(lastRot));
+
+    // ---- Export the looping animation as an animated GIF ----
+    const btn = document.getElementById('export');
+    let workerUrl = null;
+    async function getWorkerUrl() {
+      if (workerUrl) return workerUrl;
+      const txt = await (await fetch('https://cdnjs.cloudflare.com/ajax/libs/gif.js/0.2.0/gif.worker.js')).text();
+      workerUrl = URL.createObjectURL(new Blob([txt], { type: 'application/javascript' }));
+      return workerUrl;
+    }
+
+    btn.addEventListener('click', async () => {
+      if (typeof GIF === 'undefined') return;
+      btn.disabled = true;
+      btn.textContent = 'Rendering\u2026';
+      cancelAnimationFrame(rafId);          // pause live loop during capture
+
+      let script;
+      try {
+        script = await getWorkerUrl();
+      } catch (e) {
+        btn.textContent = 'Export failed';
+        setTimeout(() => { btn.textContent = 'Export GIF'; btn.disabled = false; }, 1600);
+        start = null; rafId = requestAnimationFrame(frame);
+        return;
+      }
+
+      const FRAMES = 130;                   // ~10 fps over PERIOD
+      const delay = Math.round(PERIOD * 1000 / FRAMES);
+      const gif = new GIF({
+        workers: 2,
+        quality: 8,
+        width: W,
+        height: H,
+        repeat: 0,
+        background: PAPER,
+        workerScript: script
+      });
+
+      const ex = document.createElement('canvas');
+      ex.width = W; ex.height = H;
+      const exg = ex.getContext('2d');
+
+      for (let i = 0; i < FRAMES; i++) {
+        const u = i / FRAMES;
+        drawWhirl(u);
+        render(u * 360);
+        exg.fillStyle = PAPER;
+        exg.fillRect(0, 0, W, H);
+        exg.drawImage(whirlCanvas, 0, 0, W, H);
+        exg.drawImage(globeCanvas, 0, 0, W, H);
+        gif.addFrame(exg, { copy: true, delay });
+      }
+
+      gif.on('progress', p => { btn.textContent = 'Encoding ' + Math.round(p * 100) + '%'; });
+      gif.on('finished', blob => {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'globe-loader.gif';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        btn.textContent = 'Export GIF';
+        btn.disabled = false;
+        start = null;
+        rafId = requestAnimationFrame(frame);
+      });
+
+      gif.render();
+    });
+
+    // Paint immediately, start the loop, then load data + live flights.
+    drawWhirl(0);
+    render(0);
+    rafId = requestAnimationFrame(frame);
+
+    d3.json('https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/countries-110m.json')
+      .then(world => {
+        land = topojson.feature(world, world.objects.countries);
+        borders = topojson.mesh(world, world.objects.countries, (a, b) => a !== b);
+        render(lastRot);
+      })
+      .catch(() => {});
+
+    loadFlights();
+    setInterval(loadFlights, 60000);   // refresh live positions every 60s
+  })();
+  </script>
+</body>
+</html>
